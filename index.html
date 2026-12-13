@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thermal print</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f4f1,#111214);--card:light-dark(#fff,#1c1d21);--ink:light-dark(#151515,#ececec);--mute:light-dark(#666,#9a9a9f);--line:light-dark(#ddd,#2e2f35);--acc:#e8541e;--ok:#1f9d55;--bad:#d33}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,system-ui,sans-serif;padding:env(safe-area-inset-top) 0 40px}
+main{max-width:760px;margin:0 auto;padding:16px}
+h1{font-size:28px;line-height:1.1;margin:8px 0 4px}
+h2{font-size:17px;margin:0 0 10px}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:14px 0}
+button,select,input,textarea{font:inherit;font-size:16px;color:inherit}
+button{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);cursor:pointer}
+button.main{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+button:disabled{opacity:.45}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+select,input[type=number],textarea{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:8px 10px;width:100%}
+textarea{min-height:160px;resize:vertical}
+label{display:block;font-size:14px;color:var(--mute)}
+label>select,label>input,label>textarea{margin-top:4px;color:var(--ink)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,160px),1fr));gap:12px}
+.tabs{display:flex;gap:6px;margin-bottom:12px}
+.tabs button{flex:1}
+.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#status{font-weight:600}
+#status.on{color:var(--ok)}
+#status.off{color:var(--mute)}
+#pv{display:flex;gap:10px;overflow-x:auto;padding-bottom:6px}
+#pv canvas{width:min(100%,300px);flex:none;border:1px solid var(--line);background:#fff;image-rendering:pixelated}
+progress{width:100%;height:12px;accent-color:var(--acc)}
+#log{font:12px/1.4 ui-monospace,Menlo,monospace;white-space:pre-wrap;max-height:220px;overflow:auto;background:var(--bg);border-radius:8px;padding:8px;margin-top:10px}
+.note{font-size:14px;color:var(--mute)}
+.warn{background:#fff3cd;color:#5c4400;border-radius:10px;padding:12px;font-size:15px}
+details summary{cursor:pointer;font-weight:600;min-height:32px}
+.check{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:15px;min-height:44px}
+.check input{width:22px;height:22px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<h1>Thermal print</h1>
+<p class="note">Prints images, PDFs and text to a C80 / LuckPrinter‑family Bluetooth thermal printer, without the vendor app.</p>
+
+<div id="nobt" class="warn" hidden>This browser has no Web Bluetooth. On iPhone or iPad, open this page in <b>Bluefy</b> (free on the App Store). Safari and Chrome on iOS can't talk to Bluetooth printers.</div>
+
+<section>
+  <div class="row" style="justify-content:space-between">
+    <div><span id="status" class="off">Not connected</span><div class="note" id="devname"></div></div>
+    <div class="row">
+      <button id="connect" class="main">Connect printer</button>
+      <button id="disconnect" hidden>Disconnect</button>
+    </div>
+  </div>
+  <label class="check"><input type="checkbox" id="allDev"> Show every Bluetooth device in the picker (use if your printer isn't named “C80…”)</label>
+</section>
+
+<section>
+  <h2>What to print</h2>
+  <div class="tabs" role="group">
+    <button data-tab="file" aria-pressed="true">Photo / PDF</button>
+    <button data-tab="text" aria-pressed="false">Text</button>
+    <button data-tab="test" aria-pressed="false">Test page</button>
+  </div>
+  <div id="tab-file">
+    <input type="file" id="file" accept="image/*,application/pdf">
+    <p class="note" id="fileinfo">Choose a photo, screenshot or PDF from Photos or Files.</p>
+  </div>
+  <div id="tab-text" hidden>
+    <label>Text<textarea id="text">Shopping list
+- eggs
+- coffee
+- thermal paper</textarea></label>
+    <div class="grid" style="margin-top:10px">
+      <label>Font size (pt)<input type="number" id="fsize" value="14" min="6" max="120"></label>
+      <label>Font<select id="ffam"><option value="-apple-system,system-ui,sans-serif">Sans</option><option value="Georgia,'Times New Roman',serif">Serif</option><option value="ui-monospace,Menlo,monospace">Mono</option></select></label>
+      <label>Weight<select id="fwt"><option value="400">Regular</option><option value="700" selected>Bold (prints darker)</option></select></label>
+    </div>
+  </div>
+  <div id="tab-test" hidden><p class="note">A short strip with text, a grid and a grey ramp. Good for checking that the connection and settings work before printing a full page.</p></div>
+</section>
+
+<section>
+  <h2>Layout</h2>
+  <div class="grid">
+    <label>Paper<select id="paper"><option value="letter">US Letter 8.5×11</option><option value="a4">A4</option><option value="content">Only as long as content</option></select></label>
+    <label>Scaling<select id="fit"><option value="page">Fit whole page</option><option value="width">Fill width (may span pages)</option></select></label>
+    <label>Rotate<select id="rot"><option value="auto">Auto (landscape → sideways)</option><option value="0">Never</option><option value="90">Always 90°</option></select></label>
+    <label>Margin (mm)<input type="number" id="margin" value="4" min="0" max="30"></label>
+    <label>Shading<select id="dither"><option value="auto">Auto</option><option value="fs">Photo (Floyd–Steinberg)</option><option value="atk">Photo (Atkinson, crisper)</option><option value="th">Text / line art (threshold)</option></select></label>
+    <label>Brightness<input type="number" id="bright" value="0" min="-100" max="100" step="5"></label>
+    <label>Contrast (%)<input type="number" id="contrast" value="100" min="20" max="300" step="10"></label>
+    <label>Copies<input type="number" id="copies" value="1" min="1" max="50"></label>
+  </div>
+</section>
+
+<section>
+  <div class="row" style="justify-content:space-between"><h2 style="margin:0">Preview</h2><span class="note" id="pvinfo"></span></div>
+  <div id="pv" style="margin-top:10px"></div>
+  <div class="row" style="margin-top:12px">
+    <button id="print" class="main" disabled>Print</button>
+    <button id="cancel" hidden>Cancel</button>
+  </div>
+  <progress id="prog" value="0" max="1" hidden></progress>
+  <p class="note" id="pstat"></p>
+</section>
+
+<section>
+  <details id="adv">
+    <summary>Printer settings & troubleshooting</summary>
+    <p class="note">If a print sends but nothing comes out, change <b>Command set</b> first, then <b>Print width</b>. Your choices are remembered.</p>
+    <div class="grid">
+      <label>Command set<select id="proto">
+        <option value="aiyin">LuckPrinter A (10 FF FE 01)</option>
+        <option value="lujiang">LuckPrinter B (10 FF F1 03)</option>
+        <option value="escpos">Plain ESC/POS</option>
+      </select></label>
+      <label>Print width (dots)<select id="width">
+        <option>1728</option><option>1680</option><option>1664</option><option>1632</option><option>1600</option><option>832</option><option>576</option><option>384</option>
+      </select></label>
+      <label>Darkness<select id="density"><option value="0">Light</option><option value="1">Medium</option><option value="2" selected>Dark</option></select></label>
+      <label>Paper‑type command<select id="ptype"><option value="skip">Don't send</option><option value="2">Continuous</option><option value="0">Gap / label</option><option value="1">Black mark</option></select></label>
+      <label>Image bands (rows)<select id="band"><option value="0">One block</option><option value="255">255</option><option value="128">128</option><option value="24">24</option></select></label>
+      <label>Bytes per write<input type="number" id="chunk" value="180" min="20" max="512"></label>
+      <label>Pause per write (ms)<input type="number" id="delay" value="6" min="0" max="200"></label>
+      <label>Write mode<select id="wmode"><option value="fast">Fast (no response)</option><option value="safe">Safe (with response)</option></select></label>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button id="info" disabled>Identify printer</button>
+      <button id="feed" disabled>Feed / eject</button>
+      <button id="clearlog">Clear log</button>
+    </div>
+    <div id="infobox" class="note" style="margin-top:8px"></div>
+    <div id="log" aria-live="polite"></div>
+  </details>
+</section>
+</main>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const hex = a => Array.from(a, b => b.toString(16).padStart(2, '0')).join(' ');
+const ascii = a => Array.from(a, b => b >= 32 && b < 127 ? String.fromCharCode(b) : '.').join('');
+
+const logLines = [];
+function log(m) {
+  const t = new Date().toTimeString().slice(0, 8);
+  logLines.push(t + '  ' + m);
+  if (logLines.length > 300) logLines.shift();
+  $('log').textContent = logLines.join('\n');
+  $('log').scrollTop = 1e9;
+}
+
+/* ---------- settings memory ---------- */
+const KEEP = ['proto','width','density','ptype','band','chunk','delay','wmode','paper','fit','rot','margin','dither','bright','contrast','fsize','ffam','fwt','allDev'];
+try {
+  const s = JSON.parse(localStorage.getItem('tp-settings') || '{}');
+  for (const k of KEEP) if (k in s) { const el = $(k); el.type === 'checkbox' ? el.checked = s[k] : el.value = s[k]; }
+} catch (e) {}
+function save() {
+  try {
+    const s = {};
+    for (const k of KEEP) { const el = $(k); s[k] = el.type === 'checkbox' ? el.checked : el.value; }
+    localStorage.setItem('tp-settings', JSON.stringify(s));
+  } catch (e) {}
+}
+
+/* ---------- Bluetooth ---------- */
+const SERVICES = [
+  { name: '18F0', s: 0x18f0, w: 0x2af1, n: 0x2af0 },
+  { name: 'FF00', s: 0xff00, w: 0xff02, n: 0xff01 },
+  { name: 'ISSC', s: '49535343-fe7d-4ae5-8fa9-9fafd205e455', w: '49535343-8841-43f4-a8d4-ecbe34729bb3', n: '49535343-1e4d-4bd9-ba61-23c647249616' },
+];
+let dev = null, wch = null, nch = null, waiters = [];
+
+if (!navigator.bluetooth) $('nobt').hidden = false;
+
+function setConnected(on) {
+  $('status').textContent = on ? 'Connected' : 'Not connected';
+  $('status').className = on ? 'on' : 'off';
+  $('devname').textContent = on && dev ? dev.name || dev.id : '';
+  $('connect').hidden = on;
+  $('disconnect').hidden = !on;
+  $('info').disabled = $('feed').disabled = !on;
+  updatePrintBtn();
+}
+
+function onNotify(e) {
+  const v = e.target.value;
+  const b = new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));
+  log('← ' + hex(b) + '  |' + ascii(b) + '|');
+  if (b[0] === 0xff && b.length === 2 && b[1]) {
+    const errs = [];
+    if (b[1] & 1) errs.push('overheated');
+    if (b[1] & 2) errs.push('cover open');
+    if (b[1] & 4) errs.push('out of paper');
+    if (b[1] & 8) errs.push('low battery');
+    $('pstat').textContent = 'Printer reports: ' + errs.join(', ');
+  }
+  const ws = waiters; waiters = [];
+  for (const w of ws) w(b);
+}
+function waitNotify(ms) {
+  return new Promise(res => {
+    const t = setTimeout(() => { waiters = waiters.filter(x => x !== f); res(null); }, ms);
+    const f = b => { clearTimeout(t); res(b); };
+    waiters.push(f);
+  });
+}
+
+async function connect() {
+  if (!navigator.bluetooth) { $('nobt').hidden = false; $('nobt').scrollIntoView(); return; }
+  try {
+    const opts = { optionalServices: SERVICES.map(x => x.s) };
+    if ($('allDev').checked) opts.acceptAllDevices = true;
+    else opts.filters = [{ namePrefix: 'C80' }, { services: [0x18f0] }, { services: [0xff00] }];
+    dev = await navigator.bluetooth.requestDevice(opts);
+    dev.addEventListener('gattserverdisconnected', () => { log('Disconnected'); wch = nch = null; setConnected(false); });
+    log('Connecting to ' + (dev.name || dev.id) + '…');
+    const gatt = await dev.gatt.connect();
+    for (const c of SERVICES) {
+      try {
+        const svc = await gatt.getPrimaryService(c.s);
+        wch = await svc.getCharacteristic(c.w);
+        try {
+          nch = await svc.getCharacteristic(c.n);
+          await nch.startNotifications();
+          nch.addEventListener('characteristicvaluechanged', onNotify);
+        } catch (e) { nch = null; log('No status channel on ' + c.name + ' (' + e.message + ')'); }
+        const p = wch.properties;
+        log('Using service ' + c.name + ' — write' + (p.writeWithoutResponse ? ' (fast ok)' : '') + (p.write ? ' (safe ok)' : ''));
+        break;
+      } catch (e) { wch = null; log('Service ' + c.name + ' not usable: ' + e.message); }
+    }
+    if (!wch) throw new Error('No printer channel found on this device');
+    setConnected(true);
+  } catch (e) {
+    log('Connect failed: ' + e.message);
+    if (e.name !== 'NotFoundError') $('pstat').textContent = 'Connect failed: ' + e.message;
+    setConnected(false);
+  }
+}
+
+let cancelled = false, sent = 0, total = 1;
+async function write(data) {
+  const n = Math.max(20, +$('chunk').value || 180);
+  const d = Math.max(0, +$('delay').value || 0);
+  const fast = $('wmode').value === 'fast' && wch.properties.writeWithoutResponse && wch.writeValueWithoutResponse;
+  for (let i = 0; i < data.length; i += n) {
+    if (cancelled) throw new Error('Cancelled');
+    const part = data.slice(i, i + n);
+    if (fast) await wch.writeValueWithoutResponse(part);
+    else if (wch.writeValueWithResponse) await wch.writeValueWithResponse(part);
+    else await wch.writeValue(part);
+    if (d) await sleep(d);
+    sent += part.length;
+    if ((i / n) % 20 === 0) { $('prog').value = sent / total; }
+  }
+  $('prog').value = sent / total;
+}
+const bytes = arr => Uint8Array.from(arr);
+
+/* ---------- source → page canvases ---------- */
+let source = { kind: 'file', canvas: null, pages: null, name: '' };
+let tab = 'file';
+let built = [];        // [{canvas, bits, rows}]
+
+const W = () => +$('width').value;
+const DOT_MM = 8;      // 203 dpi
+function pageRows() {
+  const p = $('paper').value;
+  return p === 'letter' ? Math.round(279.4 * DOT_MM) : p === 'a4' ? 297 * DOT_MM : 0;
+}
+function blank(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = Math.max(1, Math.round(h));
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+  return c;
+}
+function rotated(src, deg) {
+  if (!deg) return src;
+  const c = blank(src.height, src.width), x = c.getContext('2d');
+  x.translate(c.width, 0); x.rotate(Math.PI / 2); x.drawImage(src, 0, 0);
+  return c;
+}
+
+// Lay one picture (canvas or image) onto one or more pages
+function layoutPicture(pic, allowAutoRot) {
+  const w = W(), m = Math.round(+$('margin').value * DOT_MM), inner = w - 2 * m;
+  const r = $('rot').value;
+  let src = pic;
+  const pw = pic.naturalWidth || pic.width, ph = pic.naturalHeight || pic.height;
+  if (r === '90' || (r === 'auto' && allowAutoRot && pw > ph * 1.15)) {
+    const tmp = blank(pw, ph); tmp.getContext('2d').drawImage(pic, 0, 0);
+    src = rotated(tmp, 90);
+  }
+  const sw = src.naturalWidth || src.width, sh = src.naturalHeight || src.height;
+  const P = pageRows();
+  if (P && $('fit').value === 'page') {
+    const s = Math.min(inner / sw, (P - 2 * m) / sh);
+    const c = blank(w, P), x = c.getContext('2d');
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(src, m + (inner - sw * s) / 2, m, sw * s, sh * s);
+    return [c];
+  }
+  const s = inner / sw, H = Math.round(sh * s);
+  const full = blank(w, H), fx = full.getContext('2d');
+  fx.imageSmoothingQuality = 'high';
+  fx.drawImage(src, m, 0, inner, H);
+  if (!P) { const c = blank(w, H + 2 * m); c.getContext('2d').drawImage(full, 0, m); return [c]; }
+  const per = P - 2 * m, out = [];
+  for (let y = 0; y < H; y += per) {
+    const c = blank(w, P);
+    c.getContext('2d').drawImage(full, 0, y, w, Math.min(per, H - y), 0, m, w, Math.min(per, H - y));
+    out.push(c);
+  }
+  return out;
+}
+
+function layoutText() {
+  const w = W(), m = Math.max(Math.round(+$('margin').value * DOT_MM), 16), inner = w - 2 * m;
+  const px = Math.round(+$('fsize').value * 203 / 72);
+  const font = $('fwt').value + ' ' + px + 'px ' + $('ffam').value;
+  const meas = blank(10, 10).getContext('2d'); meas.font = font;
+  const lines = [];
+  for (const para of $('text').value.split('\n')) {
+    if (!para) { lines.push(''); continue; }
+    let cur = '';
+    for (const word of para.split(/(\s+)/)) {
+      const t = cur + word;
+      if (meas.measureText(t).width <= inner || !cur) {
+        if (meas.measureText(t).width > inner) {       // single huge word: hard-break
+          let piece = '';
+          for (const ch of t) { if (meas.measureText(piece + ch).width > inner) { lines.push(piece); piece = ''; } piece += ch; }
+          cur = piece;
+        } else cur = t;
+      } else { lines.push(cur.trimEnd()); cur = word.trimStart(); }
+    }
+    lines.push(cur);
+  }
+  const lh = Math.round(px * 1.3), P = pageRows();
+  const per = P ? Math.max(1, Math.floor((P - 2 * m) / lh)) : lines.length;
+  const out = [];
+  for (let i = 0; i < lines.length; i += per) {
+    const chunk = lines.slice(i, i + per);
+    const c = blank(w, P || chunk.length * lh + 2 * m), x = c.getContext('2d');
+    x.fillStyle = '#000'; x.font = font; x.textBaseline = 'top';
+    chunk.forEach((l, j) => x.fillText(l, m, m + j * lh));
+    out.push(c);
+  }
+  return out;
+}
+
+function layoutTest() {
+  const w = W(), m = 24, c = blank(w, 520), x = c.getContext('2d');
+  x.fillStyle = '#000';
+  x.font = '700 64px -apple-system,system-ui,sans-serif'; x.textBaseline = 'top';
+  x.fillText('Printer test — it works!', m, m);
+  x.font = '400 34px -apple-system,system-ui,sans-serif';
+  x.fillText(`Width ${w} dots · command set: ${$('proto').selectedOptions[0].text}`, m, m + 84);
+  x.fillText(new Date().toLocaleString(), m, m + 130);
+  x.lineWidth = 3; x.strokeRect(m, 210, w - 2 * m, 120);
+  for (let i = m; i < w - m; i += 40) { x.beginPath(); x.moveTo(i, 210); x.lineTo(i, 330); x.stroke(); }
+  const g = x.createLinearGradient(m, 0, w - m, 0); g.addColorStop(0, '#fff'); g.addColorStop(1, '#000');
+  x.fillStyle = g; x.fillRect(m, 360, w - 2 * m, 120);
+  x.fillStyle = '#000'; x.fillRect(0, 0, 8, 520); x.fillRect(w - 8, 0, 8, 520);  // edge markers
+  return [c];
+}
+
+/* ---------- grey → 1‑bit ---------- */
+function toBits(c, mode) {
+  const w = c.width, h = c.height, x = c.getContext('2d');
+  const id = x.getImageData(0, 0, w, h), d = id.data;
+  const g = new Float32Array(w * h);
+  const br = +$('bright').value || 0, ct = (+$('contrast').value || 100) / 100;
+  for (let i = 0, p = 0; i < g.length; i++, p += 4) {
+    const a = d[p + 3] / 255;
+    let v = (0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2]) * a + 255 * (1 - a);
+    g[i] = (v - 128) * ct + 128 + br;
+  }
+  if (mode === 'fs') {
+    for (let y = 0; y < h; y++) for (let X = 0; X < w; X++) {
+      const i = y * w + X, o = g[i], n = o < 128 ? 0 : 255, e = o - n; g[i] = n;
+      if (X + 1 < w) g[i + 1] += e * 7 / 16;
+      if (y + 1 < h) { if (X) g[i + w - 1] += e * 3 / 16; g[i + w] += e * 5 / 16; if (X + 1 < w) g[i + w + 1] += e / 16; }
+    }
+  } else if (mode === 'atk') {
+    for (let y = 0; y < h; y++) for (let X = 0; X < w; X++) {
+      const i = y * w + X, o = g[i], n = o < 128 ? 0 : 255, e = (o - n) / 8; g[i] = n;
+      if (X + 1 < w) g[i + 1] += e; if (X + 2 < w) g[i + 2] += e;
+      if (y + 1 < h) { if (X) g[i + w - 1] += e; g[i + w] += e; if (X + 1 < w) g[i + w + 1] += e; }
+      if (y + 2 < h) g[i + 2 * w] += e;
+    }
+  }
+  const bpr = w >> 3, bits = new Uint8Array(bpr * h);
+  for (let y = 0; y < h; y++) for (let X = 0; X < w; X++) {
+    const i = y * w + X, black = g[i] < 128;
+    const p = i * 4; d[p] = d[p + 1] = d[p + 2] = black ? 0 : 255; d[p + 3] = 255;
+    if (black) bits[y * bpr + (X >> 3)] |= 0x80 >> (X & 7);
+  }
+  x.putImageData(id, 0, 0);
+  return bits;
+}
+
+let buildTimer = 0;
+function rebuild() { clearTimeout(buildTimer); buildTimer = setTimeout(doBuild, 120); }
+function doBuild() {
+  save();
+  let pages = [], auto = 'th';
+  if (tab === 'text') pages = layoutText();
+  else if (tab === 'test') { pages = layoutTest(); auto = 'fs'; }
+  else if (source.pages) { for (const pg of source.pages) pages.push(...layoutPicture(pg, true)); auto = 'th'; }
+  else if (source.canvas) { pages = layoutPicture(source.canvas, true); auto = 'fs'; }
+  const mode = $('dither').value === 'auto' ? auto : $('dither').value;
+  built = pages.map(c => ({ canvas: c, bits: toBits(c, mode), rows: c.height }));
+  const pv = $('pv'); pv.innerHTML = '';
+  built.forEach(b => pv.appendChild(b.canvas));
+  $('pvinfo').textContent = built.length ? built.length + (built.length > 1 ? ' pages' : ' page') + ' · ' + W() + '×' + built[0].rows + ' dots' : 'Nothing to print yet';
+  updatePrintBtn();
+}
+function updatePrintBtn() { $('print').disabled = !wch || !built.length || printing; }
+
+/* ---------- file loading ---------- */
+let pdfjs = null;
+async function loadPdfJs() {
+  if (pdfjs) return pdfjs;
+  const base = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+  await new Promise((res, rej) => { const s = document.createElement('script'); s.src = base + 'pdf.min.js'; s.onload = res; s.onerror = () => rej(new Error('Could not load the PDF reader (needs internet)')); document.head.appendChild(s); });
+  pdfjs = window.pdfjsLib;
+  const blob = new Blob([`importScripts("${base}pdf.worker.min.js")`], { type: 'text/javascript' });
+  pdfjs.GlobalWorkerOptions.workerSrc = URL.createObjectURL(blob);
+  return pdfjs;
+}
+$('file').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  source = { kind: 'file', canvas: null, pages: null, name: f.name };
+  $('fileinfo').textContent = 'Loading ' + f.name + '…';
+  try {
+    if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) {
+      const lib = await loadPdfJs();
+      const doc = await lib.getDocument({ data: await f.arrayBuffer() }).promise;
+      source.pages = [];
+      for (let i = 1; i <= doc.numPages; i++) {
+        $('fileinfo').textContent = `Rendering page ${i} of ${doc.numPages}…`;
+        const pg = await doc.getPage(i), vp1 = pg.getViewport({ scale: 1 });
+        const vp = pg.getViewport({ scale: Math.min(4, (W() * 1.0) / Math.min(vp1.width, vp1.height)) });
+        const c = blank(vp.width, vp.height);
+        await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+        source.pages.push(c);
+      }
+      $('fileinfo').textContent = f.name + ' — ' + doc.numPages + ' page PDF';
+    } else {
+      const url = URL.createObjectURL(f);
+      const img = new Image();
+      await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('Not a readable image')); img.src = url; });
+      const c = blank(img.naturalWidth, img.naturalHeight); c.getContext('2d').drawImage(img, 0, 0);
+      URL.revokeObjectURL(url);
+      source.canvas = c;
+      $('fileinfo').textContent = f.name + ' — ' + img.naturalWidth + '×' + img.naturalHeight;
+    }
+  } catch (err) { $('fileinfo').textContent = 'Could not open file: ' + err.message; }
+  rebuild();
+});
+
+/* ---------- printing ---------- */
+let printing = false;
+function jobParts(b) {
+  const proto = $('proto').value, w = W(), bpr = w >> 3;
+  const pre = [], body = [], post = [];
+  if (proto === 'escpos') pre.push(0x1b, 0x40);
+  else {
+    pre.push(0x10, 0xff, 0x10, 0x00, +$('density').value);
+    if ($('ptype').value !== 'skip') pre.push(0x10, 0xff, 0x84, +$('ptype').value);
+  }
+  const wake = proto === 'escpos' ? [] : [...new Array(12).fill(0), ...(proto === 'aiyin' ? [0x10, 0xff, 0xfe, 0x01] : [0x10, 0xff, 0xf1, 0x03])];
+  const band = +$('band').value || b.rows;
+  const chunks = [Uint8Array.from(wake)];
+  for (let y = 0; y < b.rows; y += band) {
+    const h = Math.min(band, b.rows - y);
+    chunks.push(bytes([0x1d, 0x76, 0x30, 0x00, bpr & 255, bpr >> 8, h & 255, h >> 8]));
+    chunks.push(b.bits.subarray(y * bpr, (y + h) * bpr));
+  }
+  chunks.push(proto === 'escpos' ? bytes([0x1b, 0x64, 0x04]) : bytes([0x1d, 0x0c]));
+  const len = chunks.reduce((s, c) => s + c.length, 0), all = new Uint8Array(len);
+  let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
+  if (proto !== 'escpos') post.push(0x10, 0xff, proto === 'aiyin' ? 0xfe : 0xf1, 0x45);
+  return { pre: bytes(pre), body: all, post: bytes(post) };
+}
+
+async function doPrint() {
+  if (!wch || !built.length) return;
+  printing = true; cancelled = false; updatePrintBtn();
+  $('cancel').hidden = false; $('prog').hidden = false; $('prog').value = 0;
+  let lock = null; try { lock = await navigator.wakeLock?.request('screen'); } catch (e) {}
+  const copies = Math.max(1, +$('copies').value || 1);
+  const jobs = [];
+  for (let k = 0; k < copies; k++) for (const b of built) jobs.push(b);
+  const parts = jobs.map(jobParts);
+  total = parts.reduce((s, p) => s + p.pre.length + p.body.length + p.post.length, 0); sent = 0;
+  const t0 = performance.now();
+  try {
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      $('pstat').textContent = `Sending page ${i + 1} of ${parts.length}… keep this screen open`;
+      log(`→ page ${i + 1}: ${p.body.length} bytes`);
+      if (p.pre.length) { await write(p.pre); await sleep(250); }
+      await write(p.body);
+      if (p.post.length) {
+        const done = nch ? waitNotify(90000) : sleep(3000);
+        await write(p.post);
+        $('pstat').textContent = `Page ${i + 1} sent, waiting for printer…`;
+        const r = await done;
+        if (nch && !r) log('No reply from printer after page ' + (i + 1));
+      } else await sleep(500);
+    }
+    $('pstat').textContent = `Done — ${parts.length} page${parts.length > 1 ? 's' : ''} in ${Math.round((performance.now() - t0) / 1000)} s. Nothing printed? Open “Printer settings” and try the other command set.`;
+  } catch (e) {
+    $('pstat').textContent = 'Stopped: ' + e.message;
+    log('Print error: ' + e.message);
+  } finally {
+    printing = false; $('cancel').hidden = true;
+    try { lock && lock.release(); } catch (e) {}
+    updatePrintBtn();
+  }
+}
+
+async function identify() {
+  const q = [['Model', [0x10, 0xff, 0x20, 0xf0]], ['Firmware', [0x10, 0xff, 0x20, 0xf1]], ['Battery', [0x10, 0xff, 0x50, 0xf1]], ['Status', [0x10, 0xff, 0x40]], ['All info', [0x10, 0xff, 0x70]]];
+  const out = [];
+  if (!nch) { $('infobox').textContent = 'This printer channel has no replies, so it cannot be identified.'; return; }
+  for (const [name, cmd] of q) {
+    const wait = waitNotify(1500);
+    total = 1e9; await write(bytes(cmd));
+    const r = await wait;
+    let txt = r ? (name === 'Battery' && r.length === 2 ? r[1] + '%' : name === 'Status' && r.length === 1 ? (r[0] ? 'flags 0x' + r[0].toString(16) : 'ready') : ascii(r)) : 'no reply';
+    out.push(name + ': ' + txt);
+  }
+  $('infobox').textContent = out.join(' · ');
+  if (out.every(l => l.endsWith('no reply'))) $('infobox').textContent += ' — no replies: this printer probably uses a different command family. Try “Plain ESC/POS”.';
+}
+
+/* ---------- wiring ---------- */
+$('connect').onclick = connect;
+$('disconnect').onclick = () => { try { dev && dev.gatt.disconnect(); } catch (e) {} };
+$('print').onclick = doPrint;
+$('cancel').onclick = () => { cancelled = true; };
+$('info').onclick = () => identify().catch(e => log('Identify failed: ' + e.message));
+$('feed').onclick = async () => { try { total = 1e9; await write(bytes($('proto').value === 'escpos' ? [0x1b, 0x64, 0x08] : [0x1d, 0x0c])); } catch (e) { log(e.message); } };
+$('clearlog').onclick = () => { logLines.length = 0; $('log').textContent = ''; };
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  tab = b.dataset.tab;
+  document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-pressed', x === b));
+  for (const t of ['file', 'text', 'test']) $('tab-' + t).hidden = t !== tab;
+  rebuild();
+});
+for (const id of ['paper', 'fit', 'rot', 'margin', 'dither', 'bright', 'contrast', 'fsize', 'ffam', 'fwt', 'text', 'width']) $(id).addEventListener('input', rebuild);
+for (const id of ['proto', 'density', 'ptype', 'band', 'chunk', 'delay', 'wmode', 'allDev', 'copies']) $(id).addEventListener('change', save);
+$('proto').addEventListener('change', () => { if (tab === 'test') rebuild(); });
+setConnected(false);
+doBuild();
+}
+</script>
+</body>
+</html>
