@@ -406,7 +406,6 @@ function layoutTest() {
   for (let i = m; i < w - m; i += 40) { x.beginPath(); x.moveTo(i, 210); x.lineTo(i, 330); x.stroke(); }
   const g = x.createLinearGradient(m, 0, w - m, 0); g.addColorStop(0, '#fff'); g.addColorStop(1, '#000');
   x.fillStyle = g; x.fillRect(m, 360, w - 2 * m, 120);
-  x.fillStyle = '#000'; x.fillRect(0, 0, 8, 520); x.fillRect(w - 8, 0, 8, 520);  // edge markers
   return [c];
 }
 
