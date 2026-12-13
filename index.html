@@ -87,8 +87,8 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
 <section>
   <h2>Layout</h2>
   <div class="grid">
-    <label>Paper<select id="paper"><option value="letter">US Letter 8.5×11</option><option value="a4">A4</option><option value="content">Only as long as content</option></select></label>
-    <label>Scaling<select id="fit"><option value="page">Fit whole page</option><option value="width">Fill width (may span pages)</option></select></label>
+    <label>Length<select id="paper"><option value="content" selected>Roll: as long as content</option><option value="letter">Letter‑length pages (11 in)</option><option value="a4">A4‑length pages</option></select></label>
+    <label>Scaling (page lengths only)<select id="fit"><option value="page">Fit whole page</option><option value="width">Fill width (may span pages)</option></select></label>
     <label>Rotate<select id="rot"><option value="auto">Auto (landscape → sideways)</option><option value="0">Never</option><option value="90">Always 90°</option></select></label>
     <label>Margin (mm)<input type="number" id="margin" value="4" min="0" max="30"></label>
     <label>Shading<select id="dither"><option value="auto">Auto</option><option value="fs">Photo (Floyd–Steinberg)</option><option value="atk">Photo (Atkinson, crisper)</option><option value="th">Text / line art (threshold)</option></select></label>
@@ -160,15 +160,16 @@ function log(m) {
 /* ---------- settings memory ---------- */
 const KEEP = ['proto','width','density','ptype','endfeed','band','chunk','delay','wmode','paper','fit','rot','margin','dither','bright','contrast','fsize','ffam','fwt','allDev'];
 try {
-  const s = JSON.parse(localStorage.getItem('tp-settings2') || localStorage.getItem('tp-settings') || '{}');
-  if (!localStorage.getItem('tp-settings2')) delete s.ptype;
+  const s = JSON.parse(localStorage.getItem('tp-settings3') || localStorage.getItem('tp-settings2') || localStorage.getItem('tp-settings') || '{}');
+  if (!localStorage.getItem('tp-settings3')) delete s.paper;    // roll is the new default
+  if (!localStorage.getItem('tp-settings2') && !localStorage.getItem('tp-settings3')) delete s.ptype;
   for (const k of KEEP) if (k in s) { const el = $(k); el.type === 'checkbox' ? el.checked = s[k] : el.value = s[k]; }
 } catch (e) {}
 function save() {
   try {
     const s = {};
     for (const k of KEEP) { const el = $(k); s[k] = el.type === 'checkbox' ? el.checked : el.value; }
-    localStorage.setItem('tp-settings2', JSON.stringify(s));
+    localStorage.setItem('tp-settings3', JSON.stringify(s));
   } catch (e) {}
 }
 
@@ -349,7 +350,7 @@ function layoutPicture(pic, allowAutoRot) {
   const full = blank(w, H), fx = full.getContext('2d');
   fx.imageSmoothingQuality = 'high';
   fx.drawImage(src, m, 0, inner, H);
-  if (!P) { const c = blank(w, H + 2 * m); c.getContext('2d').drawImage(full, 0, m); return [c]; }
+  if (!P) { const c = blank(w, H + m); c.getContext('2d').drawImage(full, 0, m); return [c]; }
   const per = P - 2 * m, out = [];
   for (let y = 0; y < H; y += per) {
     const c = blank(w, P);
@@ -385,7 +386,7 @@ function layoutText() {
   const out = [];
   for (let i = 0; i < lines.length; i += per) {
     const chunk = lines.slice(i, i + per);
-    const c = blank(w, P || chunk.length * lh + 2 * m), x = c.getContext('2d');
+    const c = blank(w, P || chunk.length * lh + m), x = c.getContext('2d');
     x.fillStyle = '#000'; x.font = font; x.textBaseline = 'top';
     chunk.forEach((l, j) => x.fillText(l, m, m + j * lh));
     out.push(c);
