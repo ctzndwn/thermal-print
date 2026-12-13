@@ -171,11 +171,19 @@ function save() {
 }
 
 /* ---------- Bluetooth ---------- */
+// Full 128-bit IDs: Bluefy rejects the short numeric form
+const U = n => '0000' + n.toString(16).padStart(4, '0') + '-0000-1000-8000-00805f9b34fb';
 const SERVICES = [
-  { name: '18F0', s: 0x18f0, w: 0x2af1, n: 0x2af0 },
-  { name: 'FF00', s: 0xff00, w: 0xff02, n: 0xff01 },
+  { name: '18F0', s: U(0x18f0), w: U(0x2af1), n: U(0x2af0) },
+  { name: 'FF00', s: U(0xff00), w: U(0xff02), n: U(0xff01) },
   { name: 'ISSC', s: '49535343-fe7d-4ae5-8fa9-9fafd205e455', w: '49535343-8841-43f4-a8d4-ecbe34729bb3', n: '49535343-1e4d-4bd9-ba61-23c647249616' },
 ];
+const errText = e => {
+  if (e == null) return 'unknown error';
+  if (typeof e !== 'object') return String(e);
+  const m = e.message || (() => { try { const j = JSON.stringify(e); return j === '{}' ? String(e) : j; } catch (_) { return String(e); } })();
+  return (e.name && e.name !== 'Error' ? e.name + ': ' : '') + m;
+};
 let dev = null, wch = null, nch = null, waiters = [];
 
 if (!navigator.bluetooth) $('nobt').hidden = false;
@@ -213,13 +221,27 @@ function waitNotify(ms) {
   });
 }
 
+async function pick() {
+  const optionalServices = SERVICES.map(x => x.s);
+  const tries = [];
+  if (!$('allDev').checked) tries.push({ filters: [{ namePrefix: 'C80' }], optionalServices });
+  tries.push({ acceptAllDevices: true, optionalServices });
+  let last;
+  for (const o of tries) {
+    try { return await navigator.bluetooth.requestDevice(o); }
+    catch (e) {
+      last = e;
+      if (e && /cancel/i.test(e.message || '')) throw e;     // user closed the picker
+      log('Picker (' + (o.filters ? 'C80 only' : 'all devices') + ') failed: ' + errText(e));
+    }
+  }
+  throw last;
+}
+
 async function connect() {
   if (!navigator.bluetooth) { $('nobt').hidden = false; $('nobt').scrollIntoView(); return; }
   try {
-    const opts = { optionalServices: SERVICES.map(x => x.s) };
-    if ($('allDev').checked) opts.acceptAllDevices = true;
-    else opts.filters = [{ namePrefix: 'C80' }, { services: [0x18f0] }, { services: [0xff00] }];
-    dev = await navigator.bluetooth.requestDevice(opts);
+    dev = await pick();
     dev.addEventListener('gattserverdisconnected', () => { log('Disconnected'); wch = nch = null; setConnected(false); });
     log('Connecting to ' + (dev.name || dev.id) + '…');
     const gatt = await dev.gatt.connect();
@@ -231,17 +253,23 @@ async function connect() {
           nch = await svc.getCharacteristic(c.n);
           await nch.startNotifications();
           nch.addEventListener('characteristicvaluechanged', onNotify);
-        } catch (e) { nch = null; log('No status channel on ' + c.name + ' (' + e.message + ')'); }
-        const p = wch.properties;
+        } catch (e) { nch = null; log('No status channel on ' + c.name + ' (' + errText(e) + ')'); }
+        const p = wch.properties || {};
         log('Using service ' + c.name + ' — write' + (p.writeWithoutResponse ? ' (fast ok)' : '') + (p.write ? ' (safe ok)' : ''));
         break;
-      } catch (e) { wch = null; log('Service ' + c.name + ' not usable: ' + e.message); }
+      } catch (e) { wch = null; log('Service ' + c.name + ' not usable: ' + errText(e)); }
     }
     if (!wch) throw new Error('No printer channel found on this device');
     setConnected(true);
   } catch (e) {
-    log('Connect failed: ' + e.message);
-    if (e.name !== 'NotFoundError') $('pstat').textContent = 'Connect failed: ' + e.message;
+    let msg = errText(e);
+    if (e && /cancel/i.test(e.message || '')) msg = 'Picker closed';
+    try {
+      if (navigator.bluetooth.getAvailability && !(await navigator.bluetooth.getAvailability()))
+        msg += ' — Bluetooth looks unavailable. Turn Bluetooth on, and allow it for Bluefy in iOS Settings → Bluefy.';
+    } catch (_) {}
+    log('Connect failed: ' + msg);
+    $('pstat').textContent = 'Connect failed: ' + msg;
     setConnected(false);
   }
 }
@@ -521,8 +549,8 @@ async function doPrint() {
     }
     $('pstat').textContent = `Done — ${parts.length} page${parts.length > 1 ? 's' : ''} in ${Math.round((performance.now() - t0) / 1000)} s. Nothing printed? Open “Printer settings” and try the other command set.`;
   } catch (e) {
-    $('pstat').textContent = 'Stopped: ' + e.message;
-    log('Print error: ' + e.message);
+    $('pstat').textContent = 'Stopped: ' + errText(e);
+    log('Print error: ' + errText(e));
   } finally {
     printing = false; $('cancel').hidden = true;
     try { lock && lock.release(); } catch (e) {}
@@ -550,8 +578,8 @@ $('connect').onclick = connect;
 $('disconnect').onclick = () => { try { dev && dev.gatt.disconnect(); } catch (e) {} };
 $('print').onclick = doPrint;
 $('cancel').onclick = () => { cancelled = true; };
-$('info').onclick = () => identify().catch(e => log('Identify failed: ' + e.message));
-$('feed').onclick = async () => { try { total = 1e9; await write(bytes($('proto').value === 'escpos' ? [0x1b, 0x64, 0x08] : [0x1d, 0x0c])); } catch (e) { log(e.message); } };
+$('info').onclick = () => identify().catch(e => log('Identify failed: ' + errText(e)));
+$('feed').onclick = async () => { try { total = 1e9; await write(bytes($('proto').value === 'escpos' ? [0x1b, 0x64, 0x08] : [0x1d, 0x0c])); } catch (e) { log(errText(e)); } };
 $('clearlog').onclick = () => { logLines.length = 0; $('log').textContent = ''; };
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   tab = b.dataset.tab;
