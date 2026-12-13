@@ -123,7 +123,8 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
         <option>1728</option><option>1680</option><option>1664</option><option>1632</option><option>1600</option><option>832</option><option>576</option><option>384</option>
       </select></label>
       <label>Darkness<select id="density"><option value="0">Light</option><option value="1">Medium</option><option value="2" selected>Dark</option></select></label>
-      <label>Paper‑type command<select id="ptype"><option value="skip">Don't send</option><option value="2">Continuous</option><option value="0">Gap / label</option><option value="1">Black mark</option></select></label>
+      <label>Paper type<select id="ptype"><option value="2" selected>Plain sheets / roll</option><option value="0">Labels with gaps</option><option value="1">Black‑mark paper</option><option value="skip">Don't send</option></select></label>
+      <label>After printing<select id="endfeed"><option value="200">Feed 1 inch</option><option value="600">Feed 3 inches</option><option value="0">No feed</option><option value="ff">Next label (label paper only)</option></select></label>
       <label>Image bands (rows)<select id="band"><option value="0">One block</option><option value="255">255</option><option value="128">128</option><option value="24">24</option></select></label>
       <label>Bytes per write<input type="number" id="chunk" value="180" min="20" max="512"></label>
       <label>Pause per write (ms)<input type="number" id="delay" value="6" min="0" max="200"></label>
@@ -131,7 +132,7 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
     </div>
     <div class="row" style="margin-top:12px">
       <button id="info" disabled>Identify printer</button>
-      <button id="feed" disabled>Feed / eject</button>
+      <button id="feed" disabled>Feed 2 inches</button>
       <button id="clearlog">Clear log</button>
     </div>
     <div id="infobox" class="note" style="margin-top:8px"></div>
@@ -157,16 +158,17 @@ function log(m) {
 }
 
 /* ---------- settings memory ---------- */
-const KEEP = ['proto','width','density','ptype','band','chunk','delay','wmode','paper','fit','rot','margin','dither','bright','contrast','fsize','ffam','fwt','allDev'];
+const KEEP = ['proto','width','density','ptype','endfeed','band','chunk','delay','wmode','paper','fit','rot','margin','dither','bright','contrast','fsize','ffam','fwt','allDev'];
 try {
-  const s = JSON.parse(localStorage.getItem('tp-settings') || '{}');
+  const s = JSON.parse(localStorage.getItem('tp-settings2') || localStorage.getItem('tp-settings') || '{}');
+  if (!localStorage.getItem('tp-settings2')) delete s.ptype;
   for (const k of KEEP) if (k in s) { const el = $(k); el.type === 'checkbox' ? el.checked = s[k] : el.value = s[k]; }
 } catch (e) {}
 function save() {
   try {
     const s = {};
     for (const k of KEEP) { const el = $(k); s[k] = el.type === 'checkbox' ? el.checked : el.value; }
-    localStorage.setItem('tp-settings', JSON.stringify(s));
+    localStorage.setItem('tp-settings2', JSON.stringify(s));
   } catch (e) {}
 }
 
@@ -292,6 +294,12 @@ async function write(data) {
   $('prog').value = sent / total;
 }
 const bytes = arr => Uint8Array.from(arr);
+// ESC J n: feed n dots (8 dots = 1 mm). Fixed distance, never searches for a label gap.
+function feedBytes(dots) {
+  const a = [];
+  for (let d = dots; d > 0; d -= 255) a.push(0x1b, 0x4a, Math.min(255, d));
+  return bytes(a);
+}
 
 /* ---------- source → page canvases ---------- */
 let source = { kind: 'file', canvas: null, pages: null, name: '' };
@@ -514,7 +522,8 @@ function jobParts(b) {
     chunks.push(bytes([0x1d, 0x76, 0x30, 0x00, bpr & 255, bpr >> 8, h & 255, h >> 8]));
     chunks.push(b.bits.subarray(y * bpr, (y + h) * bpr));
   }
-  chunks.push(proto === 'escpos' ? bytes([0x1b, 0x64, 0x04]) : bytes([0x1d, 0x0c]));
+  const ef = $('endfeed').value;
+  chunks.push(ef === 'ff' ? bytes([0x1d, 0x0c]) : feedBytes(+ef));
   const len = chunks.reduce((s, c) => s + c.length, 0), all = new Uint8Array(len);
   let o = 0; for (const c of chunks) { all.set(c, o); o += c.length; }
   if (proto !== 'escpos') post.push(0x10, 0xff, proto === 'aiyin' ? 0xfe : 0xf1, 0x45);
@@ -579,7 +588,7 @@ $('disconnect').onclick = () => { try { dev && dev.gatt.disconnect(); } catch (e
 $('print').onclick = doPrint;
 $('cancel').onclick = () => { cancelled = true; };
 $('info').onclick = () => identify().catch(e => log('Identify failed: ' + errText(e)));
-$('feed').onclick = async () => { try { total = 1e9; await write(bytes($('proto').value === 'escpos' ? [0x1b, 0x64, 0x08] : [0x1d, 0x0c])); } catch (e) { log(errText(e)); } };
+$('feed').onclick = async () => { try { total = 1e9; await write(feedBytes(400)); } catch (e) { log(errText(e)); } };
 $('clearlog').onclick = () => { logLines.length = 0; $('log').textContent = ''; };
 document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   tab = b.dataset.tab;
@@ -588,7 +597,7 @@ document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   rebuild();
 });
 for (const id of ['paper', 'fit', 'rot', 'margin', 'dither', 'bright', 'contrast', 'fsize', 'ffam', 'fwt', 'text', 'width']) $(id).addEventListener('input', rebuild);
-for (const id of ['proto', 'density', 'ptype', 'band', 'chunk', 'delay', 'wmode', 'allDev', 'copies']) $(id).addEventListener('change', save);
+for (const id of ['proto', 'density', 'ptype', 'endfeed', 'band', 'chunk', 'delay', 'wmode', 'allDev', 'copies']) $(id).addEventListener('change', save);
 $('proto').addEventListener('change', () => { if (tab === 'test') rebuild(); });
 setConnected(false);
 doBuild();
