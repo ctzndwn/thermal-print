@@ -9,3 +9,6 @@ A one-page web app that prints photos, PDFs and text to a C80 (LuckPrinter-famil
 4. Print the **Test page** first. If nothing comes out, open *Printer settings* and try the other **Command set**, then another **Print width**.
 
 Protocol notes come from the reverse-engineered LuckPrinter/AiYin protocol: https://github.com/0xMH/fichero-printer/blob/main/docs/PROTOCOL.md
+
+## Fonts
+The Text tab's **Font** menu includes the openly licensed fonts in [`fonts/`](fonts/README.md). To print with any other font, tap **Load font from this device** and pick a TTF, OTF, WOFF or WOFF2 file. It's used for that visit only and never uploaded.
