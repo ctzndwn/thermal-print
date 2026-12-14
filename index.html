@@ -59,6 +59,18 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
   <label class="check"><input type="checkbox" id="allDev"> Show every Bluetooth device in the picker (use if your printer isn't named “C80…”)</label>
 </section>
 
+<section id="sharebox">
+  <h2>From the share sheet</h2>
+  <p class="note">Shared something with the “Thermal print” Shortcut? Tap below. It pastes what you shared, connects if needed, and prints.</p>
+  <div class="row">
+    <button id="pasteprint" class="main">Paste &amp; print</button>
+    <button id="pasteonly">Paste only</button>
+  </div>
+  <label class="check"><input type="checkbox" id="autoprint" checked> Print right after pasting</label>
+  <div id="pastebox" contenteditable="true" role="textbox" aria-label="Paste target" hidden style="margin-top:10px;min-height:60px;border:2px dashed var(--acc);border-radius:10px;padding:12px;-webkit-user-select:text;user-select:text">Touch and hold here, then tap <b>Paste</b>.</div>
+  <p class="note" id="sharestat"></p>
+</section>
+
 <section>
   <h2>What to print</h2>
   <div class="tabs" role="group">
@@ -158,7 +170,7 @@ function log(m) {
 }
 
 /* ---------- settings memory ---------- */
-const KEEP = ['proto','width','density','ptype','endfeed','band','chunk','delay','wmode','paper','fit','rot','margin','dither','bright','contrast','fsize','ffam','fwt','allDev'];
+const KEEP = ['proto','width','density','ptype','endfeed','band','chunk','delay','wmode','paper','fit','rot','margin','dither','bright','contrast','fsize','ffam','fwt','allDev','autoprint'];
 try {
   const s = JSON.parse(localStorage.getItem('tp-settings3') || localStorage.getItem('tp-settings2') || localStorage.getItem('tp-settings') || '{}');
   if (!localStorage.getItem('tp-settings3')) delete s.paper;    // roll is the new default
@@ -241,29 +253,33 @@ async function pick() {
   throw last;
 }
 
+async function attach(d) {
+  dev = d;
+  dev.addEventListener('gattserverdisconnected', () => { log('Disconnected'); wch = nch = null; setConnected(false); });
+  log('Connecting to ' + (dev.name || dev.id) + '…');
+  const gatt = await dev.gatt.connect();
+  for (const c of SERVICES) {
+    try {
+      const svc = await gatt.getPrimaryService(c.s);
+      wch = await svc.getCharacteristic(c.w);
+      try {
+        nch = await svc.getCharacteristic(c.n);
+        await nch.startNotifications();
+        nch.addEventListener('characteristicvaluechanged', onNotify);
+      } catch (e) { nch = null; log('No status channel on ' + c.name + ' (' + errText(e) + ')'); }
+      const p = wch.properties || {};
+      log('Using service ' + c.name + ' — write' + (p.writeWithoutResponse ? ' (fast ok)' : '') + (p.write ? ' (safe ok)' : ''));
+      break;
+    } catch (e) { wch = null; log('Service ' + c.name + ' not usable: ' + errText(e)); }
+  }
+  if (!wch) throw new Error('No printer channel found on this device');
+  setConnected(true);
+}
+
 async function connect() {
   if (!navigator.bluetooth) { $('nobt').hidden = false; $('nobt').scrollIntoView(); return; }
   try {
-    dev = await pick();
-    dev.addEventListener('gattserverdisconnected', () => { log('Disconnected'); wch = nch = null; setConnected(false); });
-    log('Connecting to ' + (dev.name || dev.id) + '…');
-    const gatt = await dev.gatt.connect();
-    for (const c of SERVICES) {
-      try {
-        const svc = await gatt.getPrimaryService(c.s);
-        wch = await svc.getCharacteristic(c.w);
-        try {
-          nch = await svc.getCharacteristic(c.n);
-          await nch.startNotifications();
-          nch.addEventListener('characteristicvaluechanged', onNotify);
-        } catch (e) { nch = null; log('No status channel on ' + c.name + ' (' + errText(e) + ')'); }
-        const p = wch.properties || {};
-        log('Using service ' + c.name + ' — write' + (p.writeWithoutResponse ? ' (fast ok)' : '') + (p.write ? ' (safe ok)' : ''));
-        break;
-      } catch (e) { wch = null; log('Service ' + c.name + ' not usable: ' + errText(e)); }
-    }
-    if (!wch) throw new Error('No printer channel found on this device');
-    setConnected(true);
+    await attach(await pick());
   } catch (e) {
     let msg = errText(e);
     if (e && /cancel/i.test(e.message || '')) msg = 'Picker closed';
@@ -275,6 +291,24 @@ async function connect() {
     $('pstat').textContent = 'Connect failed: ' + msg;
     setConnected(false);
   }
+}
+
+// Reconnect to a printer this site already picked, without the picker (Bluefy has getDevices)
+let reconnecting = null, knownCount = -1;
+function reconnect() {
+  if (wch || reconnecting || !navigator.bluetooth || !navigator.bluetooth.getDevices) return reconnecting;
+  reconnecting = (async () => {
+    try {
+      const ds = await navigator.bluetooth.getDevices();
+      knownCount = ds.length;
+      const d = ds.find(x => /^C80/i.test(x.name || '')) || ds[0];
+      if (!d) return;
+      log('Reconnecting to ' + (d.name || d.id) + '…');
+      await attach(d);
+    } catch (e) { wch = null; log('Auto‑reconnect failed: ' + errText(e)); setConnected(false); }
+    finally { reconnecting = null; }
+  })();
+  return reconnecting;
 }
 
 let cancelled = false, sent = 0, total = 1;
@@ -473,8 +507,8 @@ async function loadPdfJs() {
   pdfjs.GlobalWorkerOptions.workerSrc = URL.createObjectURL(blob);
   return pdfjs;
 }
-$('file').addEventListener('change', async e => {
-  const f = e.target.files[0]; if (!f) return;
+$('file').addEventListener('change', e => { const f = e.target.files[0]; if (f) loadBlob(f); });
+async function loadBlob(f) {
   source = { kind: 'file', canvas: null, pages: null, name: f.name };
   $('fileinfo').textContent = 'Loading ' + f.name + '…';
   try {
@@ -502,7 +536,7 @@ $('file').addEventListener('change', async e => {
     }
   } catch (err) { $('fileinfo').textContent = 'Could not open file: ' + err.message; }
   rebuild();
-});
+}
 
 /* ---------- printing ---------- */
 let printing = false;
@@ -590,17 +624,117 @@ $('cancel').onclick = () => { cancelled = true; };
 $('info').onclick = () => identify().catch(e => log('Identify failed: ' + errText(e)));
 $('feed').onclick = async () => { try { total = 1e9; await write(feedBytes(400)); } catch (e) { log(errText(e)); } };
 $('clearlog').onclick = () => { logLines.length = 0; $('log').textContent = ''; };
-document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
-  tab = b.dataset.tab;
-  document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-pressed', x === b));
-  for (const t of ['file', 'text', 'test']) $('tab-' + t).hidden = t !== tab;
-  rebuild();
-});
+function setTab(t) {
+  tab = t;
+  document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-pressed', x.dataset.tab === t));
+  for (const k of ['file', 'text', 'test']) $('tab-' + k).hidden = k !== t;
+}
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { setTab(b.dataset.tab); rebuild(); });
 for (const id of ['paper', 'fit', 'rot', 'margin', 'dither', 'bright', 'contrast', 'fsize', 'ffam', 'fwt', 'text', 'width']) $(id).addEventListener('input', rebuild);
 for (const id of ['proto', 'density', 'ptype', 'endfeed', 'band', 'chunk', 'delay', 'wmode', 'allDev', 'copies']) $(id).addEventListener('change', save);
 $('proto').addEventListener('change', () => { if (tab === 'test') rebuild(); });
+/* ---------- share sheet: clipboard in, print out ---------- */
+// The Shortcut copies the shared photo/text to the clipboard and opens Bluefy on this page.
+const sstat = m => { $('sharestat').textContent = m; };
+
+// Manual paste: works everywhere, needs the user to tap "Paste" in the iOS menu
+function pasteByHand() {
+  const box = $('pastebox');
+  box.hidden = false; box.focus();
+  sstat('Your browser asked for a manual paste: touch and hold the dashed box, then tap Paste.');
+  return new Promise(res => {
+    box.addEventListener('paste', function on(e) {
+      e.preventDefault();
+      box.removeEventListener('paste', on);
+      box.hidden = true;
+      const cd = e.clipboardData;
+      const f = cd && Array.from(cd.files || []).find(x => /^image\/|pdf$/.test(x.type));
+      if (f) return res({ blob: f });
+      res({ text: cd ? cd.getData('text/plain') : '' });
+    });
+  });
+}
+
+async function readClipboard() {
+  const cb = navigator.clipboard;
+  if (!cb || (!cb.read && !cb.readText)) return pasteByHand();
+  try {
+    if (cb.read) {
+      const items = await cb.read();
+      for (const it of items) {
+        const t = it.types.find(x => x.startsWith('image/')) || it.types.find(x => x === 'application/pdf');
+        if (t) return { blob: await it.getType(t) };
+      }
+      for (const it of items) if (it.types.includes('text/plain')) return { text: await (await it.getType('text/plain')).text() };
+      return { text: '' };
+    }
+    return { text: await cb.readText() };
+  } catch (e) {
+    log('Clipboard read failed: ' + errText(e));
+    return pasteByHand();
+  }
+}
+
+// Put pasted content in the app; returns true if there is something to print
+async function useClip(c) {
+  if (c.blob) {
+    const ext = c.blob.type === 'application/pdf' ? 'pdf' : (c.blob.type.split('/')[1] || 'png');
+    const f = c.blob.name ? c.blob : new File([c.blob], 'shared.' + ext, { type: c.blob.type });
+    setTab('file');
+    await loadBlob(f);
+    clearTimeout(buildTimer); doBuild();
+    return !!(source.canvas || source.pages);
+  }
+  const text = (c.text || '').replace(/\s+$/, '');
+  if (!text) return false;
+  setTab('text');
+  $('text').value = text;
+  clearTimeout(buildTimer); doBuild();
+  return true;
+}
+
+async function pasteAndPrint(wantPrint) {
+  sstat('Reading clipboard…');
+  // Start both before any await: each needs the tap that called this
+  const clip = readClipboard();
+  // A printer this site already knows reconnects without the picker; otherwise open the picker now
+  const conn = !wantPrint || wch ? null : knownCount > 0 ? Promise.resolve(reconnect()).then(() => wch || connect()) : connect();
+  let ok = false;
+  try { ok = await useClip(await clip); } catch (e) { sstat('Could not use the clipboard: ' + errText(e)); return; }
+  if (!ok) { sstat('The clipboard is empty or has nothing printable. Share a photo, PDF or text with the Shortcut first.'); return; }
+  if (!wantPrint) { sstat('Pasted. Check the preview, then tap Print.'); return; }
+  sstat(wch ? 'Pasted. Printing…' : 'Pasted. Connecting to the printer…');
+  if (conn) await conn;
+  if (!wch) { sstat('Pasted, but the printer is not connected. Tap Connect printer, then Print.'); return; }
+  sstat('Printing…');
+  await doPrint();
+  sstat($('pstat').textContent);
+}
+
+$('pasteprint').onclick = () => pasteAndPrint($('autoprint').checked);
+$('pasteonly').onclick = () => pasteAndPrint(false);
+
+// Text can also arrive in the address: …/#text=Hello%20there
+function fromHash() {
+  const m = /^#text=(.*)$/s.exec(location.hash);
+  if (!m) return;
+  let t = m[1];
+  try { t = decodeURIComponent(t.replace(/\+/g, ' ')); } catch (e) {}
+  history.replaceState(null, '', location.pathname + location.search);
+  useClip({ text: t }).then(ok => ok && sstat('Text received. Tap Print' + (wch ? '.' : ' after connecting.')));
+}
+window.addEventListener('hashchange', fromHash);
+// Coming back from the Shortcut: reconnect quietly and point at the button
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  reconnect();
+  $('sharebox').scrollIntoView({ block: 'start' });
+});
+
 setConnected(false);
 doBuild();
+fromHash();
+reconnect();
 }
 </script>
 </body>
