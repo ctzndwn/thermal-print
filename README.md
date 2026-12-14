@@ -42,3 +42,6 @@ Share a photo, screenshot, PDF or text → **Thermal print**. Bluefy opens on th
 Turn off **Print right after pasting** to check the preview first. **Paste only** never prints.
 
 Text can also come in the address, which is handy for other Shortcuts: `…/#text=Hello%20there`.
+
+## Fonts
+The Text tab's **Font** menu includes the openly licensed fonts in [`fonts/`](fonts/README.md). To print with any other font, tap **Load font from this device** and pick a TTF, OTF, WOFF or WOFF2 file. It's used for that visit only and never uploaded.

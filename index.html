@@ -89,8 +89,13 @@ details summary{cursor:pointer;font-weight:600;min-height:32px}
 - thermal paper</textarea></label>
     <div class="grid" style="margin-top:10px">
       <label>Font size (pt)<input type="number" id="fsize" value="14" min="6" max="120"></label>
-      <label>Font<select id="ffam"><option value="-apple-system,system-ui,sans-serif">Sans</option><option value="Georgia,'Times New Roman',serif">Serif</option><option value="ui-monospace,Menlo,monospace">Mono</option></select></label>
+      <label>Font<select id="ffam"><optgroup label="Built in"><option value="-apple-system,system-ui,sans-serif">Sans</option><option value="Georgia,'Times New Roman',serif">Serif</option><option value="ui-monospace,Menlo,monospace">Mono</option></optgroup><optgroup label="Added fonts" id="fgroup"></optgroup><optgroup label="Loaded from this device" id="fuser" hidden></optgroup></select></label>
       <label>Weight<select id="fwt"><option value="400">Regular</option><option value="700" selected>Bold (prints darker)</option></select></label>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button id="fload">Load font from this device…</button>
+      <input type="file" id="ffile" hidden>
+      <span class="note" id="fnote">TTF, OTF, WOFF or WOFF2. Used for this visit only; nothing is uploaded.</span>
     </div>
   </div>
   <div id="tab-test" hidden><p class="note">A short strip with text, a grid and a grey ramp. Good for checking that the connection and settings work before printing a full page.</p></div>
@@ -169,6 +174,84 @@ function log(m) {
   $('log').scrollTop = 1e9;
 }
 
+/* ---------- fonts ---------- */
+// [menu name, folder/file for Regular, folder/file for Bold or null when the family has one file]
+const FONTS = [
+  ['Inter', 'inter/Inter-Regular.ttf', 'inter/Inter-Bold.ttf'],
+  ['Inter Display', 'inter/InterDisplay-Regular.ttf', 'inter/InterDisplay-Bold.ttf'],
+  ['Bricolage Grotesque', 'bricolage-grotesque/BricolageGrotesque-Regular.ttf', 'bricolage-grotesque/BricolageGrotesque-Bold.ttf'],
+  ['Bricolage Grotesque Condensed', 'bricolage-grotesque/BricolageGrotesqueCondensed-Regular.ttf', 'bricolage-grotesque/BricolageGrotesqueCondensed-SemiBold.ttf'],
+  ['Bricolage Grotesque SemiCondensed', 'bricolage-grotesque/BricolageGrotesqueSemiCondensed-Regular.ttf', 'bricolage-grotesque/BricolageGrotesqueSemiCondensed-SemiBold.ttf'],
+  ['Montserrat', 'montserrat/Montserrat-Regular.ttf', 'montserrat/Montserrat-Bold.ttf'],
+  ['Noto Sans', 'noto/NotoSans-Regular.ttf', 'noto/NotoSans-Bold.ttf'],
+  ['Noto Serif', 'noto/NotoSerif-Regular.ttf', 'noto/NotoSerif-Bold.ttf'],
+  ['Open Sans', 'open-sans/OpenSans-Regular.ttf', 'open-sans/OpenSans-Semibold.ttf'],
+  ['Open Sans SemiCondensed', 'open-sans/OpenSansSemiCondensed-SemiBold.ttf', null],
+  ['FreeSans', 'freefont/FreeSans.ttf', null],
+  ['FreeSerif', 'freefont/FreeSerif.ttf', null],
+  ['JetBrains Mono', 'jetbrains-mono/JetBrainsMono-Regular.ttf', 'jetbrains-mono/JetBrainsMono-Bold.ttf'],
+  ['Droid Sans Mono', 'droid-sans-mono/DroidSansMono.ttf', null],
+  ['BigBlue Terminal', 'bigblue-terminal/BigBlueTerminal.ttf', null],
+  ['Decoy Font', 'decoy-font/DecoyFont.ttf', null],
+  ['Pilowlava', 'velvetyne/Pilowlava-Regular.otf', null],
+  ['Pilowlava Atome', 'velvetyne/Pilowlava-Atome.otf', null],
+  ['Sligoil Micro', 'velvetyne/Sligoil-Micro.ttf', 'velvetyne/Sligoil-MicroBold.ttf'],
+  ['Velvelyne', 'velvetyne/Velvelyne-Regular.ttf', 'velvetyne/Velvelyne-Bold.ttf'],
+  ['Le Murmure', 'velvetyne/LeMurmure-Regular.ttf', null],
+  ['Terminal Grotesque', 'terminal-grotesque/TerminalGrotesque.ttf', null],
+  ['Knewave', 'knewave/Knewave.ttf', null],
+  ['Knewave Outline', 'knewave/KnewaveOutline.ttf', null],
+  ['The Neue Black', 'the-neue/TheNeue-Black.ttf', null],
+  ['Prociono', 'prociono/Prociono.otf', null],
+  ['Greengoth', 'greengoth/Greengoth-Regular.ttf', null],
+  ['Greengoth Expanded', 'greengoth/Greengoth-Expanded.ttf', null],
+  ['Belagak', 'belagak/Belagak.otf', null],
+];
+{
+  // A family with one file covers every weight, so Bold doesn't smear a fake bold over it
+  const css = [], q = n => `"TP ${n}"`;
+  for (const [name, reg, bold] of FONTS) {
+    const url = f => `url("fonts/${f.split('/').map(encodeURIComponent).join('/')}")`;
+    if (bold) css.push(`@font-face{font-family:${q(name)};src:${url(reg)};font-weight:100 550}`, `@font-face{font-family:${q(name)};src:${url(bold)};font-weight:551 1000}`);
+    else css.push(`@font-face{font-family:${q(name)};src:${url(reg)};font-weight:100 1000}`);
+    const o = document.createElement('option');
+    o.value = q(name) + ',sans-serif'; o.textContent = name;
+    $('fgroup').appendChild(o);
+  }
+  const st = document.createElement('style'); st.textContent = css.join('\n'); document.head.appendChild(st);
+}
+let userFonts = 0;
+$('fload').onclick = () => $('ffile').click();
+$('ffile').onchange = async () => {
+  const f = $('ffile').files[0]; $('ffile').value = '';
+  if (!f) return;
+  const fam = 'TP Loaded ' + (++userFonts), label = f.name.replace(/\.[^.]+$/, '');
+  try {
+    const face = new FontFace(fam, await f.arrayBuffer(), { weight: '100 1000' });
+    await face.load();
+    document.fonts.add(face);
+  } catch (e) {
+    $('fnote').textContent = `Couldn't read “${f.name}” as a font. Pick a TTF, OTF, WOFF or WOFF2 file.`;
+    return;
+  }
+  const o = document.createElement('option');
+  o.value = `"${fam}",sans-serif`; o.textContent = label;
+  $('fuser').appendChild(o); $('fuser').hidden = false;
+  $('ffam').value = o.value;
+  $('fnote').textContent = `Loaded “${label}”. It stays on this device and is gone when you leave the page.`;
+  rebuild();
+};
+// Canvas text won't wait for a web font, so load it first and redraw once it arrives
+const fontFailed = new Set();
+let fontWait = false;
+function fontReady(font) {
+  fontWait = false;
+  if (!/"TP /.test(font) || fontFailed.has(font) || document.fonts.check(font)) return true;
+  fontWait = true;
+  document.fonts.load(font).then(f => { if (!f.length) fontFailed.add(font); rebuild(); }, () => { fontFailed.add(font); rebuild(); });
+  return false;
+}
+
 /* ---------- settings memory ---------- */
 const KEEP = ['proto','width','density','ptype','endfeed','band','chunk','delay','wmode','paper','fit','rot','margin','dither','bright','contrast','fsize','ffam','fwt','allDev','autoprint'];
 try {
@@ -177,6 +260,7 @@ try {
   if (!localStorage.getItem('tp-settings2') && !localStorage.getItem('tp-settings3')) delete s.ptype;
   for (const k of KEEP) if (k in s) { const el = $(k); el.type === 'checkbox' ? el.checked = s[k] : el.value = s[k]; }
 } catch (e) {}
+if ($('ffam').selectedIndex < 0) $('ffam').selectedIndex = 0;   // a font loaded on an earlier visit is gone
 function save() {
   try {
     const s = {};
@@ -398,6 +482,7 @@ function layoutText() {
   const w = W(), m = Math.max(Math.round(+$('margin').value * DOT_MM), 16), inner = w - 2 * m;
   const px = Math.round(+$('fsize').value * 203 / 72);
   const font = $('fwt').value + ' ' + px + 'px ' + $('ffam').value;
+  if (!fontReady(font)) return [];
   const meas = blank(10, 10).getContext('2d'); meas.font = font;
   const lines = [];
   for (const para of $('text').value.split('\n')) {
@@ -491,7 +576,7 @@ function doBuild() {
   built = pages.map(c => ({ canvas: c, bits: toBits(c, mode), rows: c.height }));
   const pv = $('pv'); pv.innerHTML = '';
   built.forEach(b => pv.appendChild(b.canvas));
-  $('pvinfo').textContent = built.length ? built.length + (built.length > 1 ? ' pages' : ' page') + ' · ' + W() + '×' + built[0].rows + ' dots' : 'Nothing to print yet';
+  $('pvinfo').textContent = built.length ? built.length + (built.length > 1 ? ' pages' : ' page') + ' · ' + W() + '×' + built[0].rows + ' dots' : tab === 'text' && fontWait ? 'Loading font…' : 'Nothing to print yet';
   updatePrintBtn();
 }
 function updatePrintBtn() { $('print').disabled = !wch || !built.length || printing; }
